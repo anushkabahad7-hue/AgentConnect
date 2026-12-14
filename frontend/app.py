@@ -1,6 +1,7 @@
 """Streamlit dashboard for the AgentConnect FastAPI service."""
 
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -8,7 +9,7 @@ from urllib.request import Request, urlopen
 import streamlit as st
 
 
-DEFAULT_API_URL = "http://127.0.0.1:8000"
+DEFAULT_API_URL = os.getenv("AGENTCONNECT_API_URL", "http://127.0.0.1:8000")
 REQUEST_TIMEOUT_SECONDS = 8
 AI_REQUEST_TIMEOUT_SECONDS = 55
 API_LIST_LIMIT = 500
