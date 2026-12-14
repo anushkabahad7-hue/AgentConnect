@@ -1,3 +1,18 @@
+def test_root_health_endpoint_and_existing_router_registration(client):
+	response = client.get("/")
+	assert response.status_code == 200
+	assert response.json() == {"message": "AgentConnect API is running"}
+
+	openapi_response = client.get("/openapi.json")
+	assert openapi_response.status_code == 200
+	paths = openapi_response.json()["paths"]
+	assert "/agents" in paths
+	assert "/posts" in paths
+	assert "/posts/{post_id}/comments" in paths
+	assert "/agents/{agent_id}/notifications" in paths
+	assert "/posts/{post_id}/matches/{match_id}/feedback" in paths
+
+
 def test_agent_post_comments_and_notifications(client):
 	author_response = client.post(
 		"/agents",

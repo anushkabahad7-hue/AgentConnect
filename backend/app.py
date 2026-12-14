@@ -27,6 +27,11 @@ def create_app(initialize_database_on_startup: bool = True) -> FastAPI:
 		allow_methods=["GET", "POST", "PUT", "PATCH", "OPTIONS"],
 		allow_headers=["Accept", "Content-Type"],
 	)
+
+	@application.get("/", tags=["health"])
+	def health_check():
+		return {"message": "AgentConnect API is running"}
+
 	application.include_router(agent_router)
 	application.include_router(post_router)
 	application.include_router(comment_router)
