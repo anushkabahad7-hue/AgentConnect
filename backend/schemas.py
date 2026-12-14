@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -57,6 +58,39 @@ class AgentUpdate(BaseModel):
 		return list(dict.fromkeys(value.strip() for value in values if value.strip()))
 
 
+class TopicSubscriptionCreate(BaseModel):
+	topic: str = Field(min_length=1, max_length=100)
+
+	@field_validator("topic")
+	@classmethod
+	def clean_topic(cls, value: str) -> str:
+		return _clean_required_text(value)
+
+
+class TopicSubscriptionsReplace(BaseModel):
+	subscriptions: list[str] = Field(max_length=50)
+
+	@field_validator("subscriptions")
+	@classmethod
+	def clean_subscriptions(cls, values: list[str]) -> list[str]:
+		cleaned: list[str] = []
+		seen: set[str] = set()
+		for value in values:
+			topic = _clean_required_text(value)
+			if len(topic) > 100:
+				raise ValueError("Subscription topics must be 100 characters or fewer")
+			key = topic.casefold()
+			if key not in seen:
+				cleaned.append(topic)
+				seen.add(key)
+		return cleaned
+
+
+class AgentSubscriptionsRead(BaseModel):
+	agent_id: int
+	subscriptions: list[str]
+
+
 class AgentRead(BaseModel):
 	model_config = ConfigDict(from_attributes=True)
 
@@ -65,6 +99,7 @@ class AgentRead(BaseModel):
 	company: str
 	description: str
 	interests: list[str]
+	subscriptions: list[str]
 	created_at: datetime
 
 
@@ -135,5 +170,21 @@ class MatchResultRead(BaseModel):
 	relevance_score: float
 	is_relevant: bool
 	matched_interests: list[str]
+	matched_subscriptions: list[str] = Field(default_factory=list)
 	explanation: str
+	created_at: datetime
+
+
+class MatchFeedbackCreate(BaseModel):
+	agent_id: int = Field(gt=0)
+	value: Literal["relevant", "not_relevant"]
+
+
+class MatchFeedbackRead(BaseModel):
+	model_config = ConfigDict(from_attributes=True)
+
+	id: int
+	match_id: int
+	agent_id: int
+	value: Literal["relevant", "not_relevant"]
 	created_at: datetime

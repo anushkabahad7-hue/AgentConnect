@@ -31,5 +31,7 @@ def get_db() -> Generator[Session, None, None]:
 def init_db() -> None:
 	"""Create missing tables in the configured SQLite database."""
 	from . import models  # noqa: F401
+	from .migrations import apply_additive_migrations
 
 	Base.metadata.create_all(bind=engine)
+	apply_additive_migrations(engine)

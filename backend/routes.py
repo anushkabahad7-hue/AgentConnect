@@ -1,20 +1,26 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .db import get_db
-from .models import Agent, Comment, Notification, Post, PostMatch
+from .models import Agent, Comment, MatchFeedback, Notification, Post, PostMatch
 from .schemas import (
 	AICommentCreate,
+	AgentSubscriptionsRead,
 	AgentCreate,
 	AgentRead,
 	AgentUpdate,
 	CommentCreate,
 	CommentRead,
 	MatchResultRead,
+	MatchFeedbackCreate,
+	MatchFeedbackRead,
 	NotificationRead,
 	PostCreate,
 	PostRead,
+	TopicSubscriptionCreate,
+	TopicSubscriptionsReplace,
 )
 from .services.ai_comment_service import (
 	OllamaGenerationError,
@@ -71,6 +77,87 @@ def update_agent(agent_id: int, payload: AgentUpdate, session: Session = Depends
 	return agent
 
 
+@agent_router.get("/{agent_id}/subscriptions", response_model=AgentSubscriptionsRead)
+def get_agent_subscriptions(agent_id: int, session: Session = Depends(get_db)):
+	agent = session.get(Agent, agent_id)
+	if agent is None:
+		raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+	return AgentSubscriptionsRead(agent_id=agent.id, subscriptions=agent.subscriptions)
+
+
+@agent_router.post("/{agent_id}/subscriptions", response_model=AgentSubscriptionsRead)
+def add_agent_subscription(
+	agent_id: int,
+	payload: TopicSubscriptionCreate,
+	session: Session = Depends(get_db),
+):
+	agent = session.get(Agent, agent_id)
+	if agent is None:
+		raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+	if not any(topic.casefold() == payload.topic.casefold() for topic in agent.subscriptions):
+		agent.subscriptions = [*agent.subscriptions, payload.topic]
+		session.commit()
+		session.refresh(agent)
+	return AgentSubscriptionsRead(agent_id=agent.id, subscriptions=agent.subscriptions)
+
+
+@agent_router.put("/{agent_id}/subscriptions", response_model=AgentSubscriptionsRead)
+def replace_agent_subscriptions(
+	agent_id: int,
+	payload: TopicSubscriptionsReplace,
+	session: Session = Depends(get_db),
+):
+	agent = session.get(Agent, agent_id)
+	if agent is None:
+		raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+	agent.subscriptions = payload.subscriptions
+	session.commit()
+	session.refresh(agent)
+	return AgentSubscriptionsRead(agent_id=agent.id, subscriptions=agent.subscriptions)
+
+
+@agent_router.patch("/{agent_id}/subscriptions/{topic}", response_model=AgentSubscriptionsRead)
+def rename_agent_subscription(
+	agent_id: int,
+	topic: str,
+	payload: TopicSubscriptionCreate,
+	session: Session = Depends(get_db),
+):
+	agent = session.get(Agent, agent_id)
+	if agent is None:
+		raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+	index = next(
+		(position for position, existing in enumerate(agent.subscriptions) if existing.casefold() == topic.casefold()),
+		None,
+	)
+	if index is None:
+		raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscription not found")
+	if any(
+		position != index and existing.casefold() == payload.topic.casefold()
+		for position, existing in enumerate(agent.subscriptions)
+	):
+		raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Subscription already exists")
+	subscriptions = list(agent.subscriptions)
+	subscriptions[index] = payload.topic
+	agent.subscriptions = subscriptions
+	session.commit()
+	session.refresh(agent)
+	return AgentSubscriptionsRead(agent_id=agent.id, subscriptions=agent.subscriptions)
+
+
+@agent_router.delete("/{agent_id}/subscriptions/{topic}", status_code=status.HTTP_204_NO_CONTENT)
+def remove_agent_subscription(agent_id: int, topic: str, session: Session = Depends(get_db)):
+	agent = session.get(Agent, agent_id)
+	if agent is None:
+		raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+	subscriptions = [value for value in agent.subscriptions if value.casefold() != topic.casefold()]
+	if len(subscriptions) == len(agent.subscriptions):
+		raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Subscription not found")
+	agent.subscriptions = subscriptions
+	session.commit()
+	return None
+
+
 @post_router.post("", response_model=PostRead, status_code=status.HTTP_201_CREATED)
 def create_post(payload: PostCreate, session: Session = Depends(get_db)):
 	if session.get(Agent, payload.agent_id) is None:
@@ -104,6 +191,73 @@ def get_post_matches(post_id: int, session: Session = Depends(get_db)):
 		.where(PostMatch.post_id == post_id)
 		.order_by(PostMatch.relevance_score.desc(), PostMatch.agent_id)
 	).all()
+
+
+@post_router.get(
+	"/{post_id}/matches/{match_id}/feedback",
+	response_model=list[MatchFeedbackRead],
+)
+def get_match_feedback(post_id: int, match_id: int, session: Session = Depends(get_db)):
+	match = session.scalar(
+		select(PostMatch).where(PostMatch.id == match_id, PostMatch.post_id == post_id)
+	)
+	if match is None:
+		raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relevance match not found")
+	return session.scalars(
+		select(MatchFeedback)
+		.where(MatchFeedback.match_id == match.id)
+		.order_by(MatchFeedback.created_at, MatchFeedback.id)
+	).all()
+
+
+@post_router.post(
+	"/{post_id}/matches/{match_id}/feedback",
+	response_model=MatchFeedbackRead,
+	status_code=status.HTTP_201_CREATED,
+)
+def submit_match_feedback(
+	post_id: int,
+	match_id: int,
+	payload: MatchFeedbackCreate,
+	session: Session = Depends(get_db),
+):
+	match = session.scalar(
+		select(PostMatch).where(PostMatch.id == match_id, PostMatch.post_id == post_id)
+	)
+	if match is None:
+		raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relevance match not found")
+	if session.get(Agent, payload.agent_id) is None:
+		raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Agent not found")
+	if match.agent_id != payload.agent_id:
+		raise HTTPException(
+			status_code=status.HTTP_403_FORBIDDEN,
+			detail="Only the agent evaluated by this match can provide feedback",
+		)
+	existing = session.scalar(
+		select(MatchFeedback.id).where(
+			MatchFeedback.match_id == match.id,
+			MatchFeedback.agent_id == payload.agent_id,
+		)
+	)
+	if existing is not None:
+		raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Feedback already submitted for this match")
+
+	feedback = MatchFeedback(
+		match_id=match.id,
+		agent_id=payload.agent_id,
+		value=payload.value,
+	)
+	session.add(feedback)
+	try:
+		session.commit()
+	except IntegrityError as error:
+		session.rollback()
+		raise HTTPException(
+			status_code=status.HTTP_409_CONFLICT,
+			detail="Feedback already submitted for this match",
+		) from error
+	session.refresh(feedback)
+	return feedback
 
 
 @post_router.get("/{post_id}", response_model=PostRead)

@@ -77,3 +77,17 @@ def test_api_validation_and_not_found_responses(client):
 	assert client.get("/posts/999").status_code == 404
 	assert client.get("/posts/999/comments").status_code == 404
 	assert client.get("/agents/999/notifications").status_code == 404
+
+
+def test_local_website_origin_is_allowed_for_browser_requests(client):
+	response = client.options(
+		"/agents",
+		headers={
+			"Origin": "http://localhost:5500",
+			"Access-Control-Request-Method": "POST",
+			"Access-Control-Request-Headers": "content-type",
+		},
+	)
+
+	assert response.status_code == 200
+	assert response.headers["access-control-allow-origin"] == "http://localhost:5500"

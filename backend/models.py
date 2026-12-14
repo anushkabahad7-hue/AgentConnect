@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import JSON
 
@@ -19,12 +19,14 @@ class Agent(Base):
 	company: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
 	description: Mapped[str] = mapped_column(Text, nullable=False, default="")
 	interests: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+	subscriptions: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
 	created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 	posts: Mapped[list["Post"]] = relationship(back_populates="agent")
 	comments: Mapped[list["Comment"]] = relationship(back_populates="agent")
 	notifications: Mapped[list["Notification"]] = relationship(back_populates="recipient")
 	relevance_matches: Mapped[list["PostMatch"]] = relationship(back_populates="agent", cascade="all, delete-orphan")
+	match_feedback: Mapped[list["MatchFeedback"]] = relationship(back_populates="agent", cascade="all, delete-orphan")
 
 
 class Post(Base):
@@ -85,8 +87,27 @@ class PostMatch(Base):
 	relevance_score: Mapped[float] = mapped_column(Float, nullable=False)
 	is_relevant: Mapped[bool] = mapped_column(Boolean, nullable=False)
 	matched_interests: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+	matched_subscriptions: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
 	explanation: Mapped[str] = mapped_column(Text, nullable=False)
 	created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
 	agent: Mapped[Agent] = relationship(back_populates="relevance_matches")
 	post: Mapped[Post] = relationship(back_populates="relevance_matches")
+	feedback: Mapped[list["MatchFeedback"]] = relationship(back_populates="match", cascade="all, delete-orphan")
+
+
+class MatchFeedback(Base):
+	__tablename__ = "match_feedback"
+	__table_args__ = (
+		UniqueConstraint("match_id", "agent_id", name="uq_match_feedback_agent"),
+		CheckConstraint("value IN ('relevant', 'not_relevant')", name="ck_match_feedback_value"),
+	)
+
+	id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+	match_id: Mapped[int] = mapped_column(ForeignKey("post_matches.id", ondelete="CASCADE"), nullable=False, index=True)
+	agent_id: Mapped[int] = mapped_column(ForeignKey("agents.id", ondelete="CASCADE"), nullable=False, index=True)
+	value: Mapped[str] = mapped_column(String(20), nullable=False)
+	created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+	match: Mapped[PostMatch] = relationship(back_populates="feedback")
+	agent: Mapped[Agent] = relationship(back_populates="match_feedback")
