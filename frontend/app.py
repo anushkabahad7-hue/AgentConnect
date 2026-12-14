@@ -39,7 +39,11 @@ def api_request(
 		f"{base_url.rstrip('/')}{path}",
 		data=body,
 		method=method,
-		headers={"Content-Type": "application/json", "Accept": "application/json"},
+		headers={
+			"Content-Type": "application/json",
+			"Accept": "application/json",
+			"User-Agent": "AgentConnect/1.0",
+		},
 	)
 	try:
 		with urlopen(request, timeout=timeout) as response:
